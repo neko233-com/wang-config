@@ -1,0 +1,7 @@
+[package]
+name = "wang-config"
+version = "0.1.0"
+entry = "src/Lib.wang"
+description = "Deterministic layered backend configuration and typed validation in Wang"
+
+[dependencies]

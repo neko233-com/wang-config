@@ -1,0 +1,139 @@
+// Flat, typed configuration layers. Values never enter validation diagnostics.
+pub class StringResult {
+    Ok: bool;
+    Value: string;
+    Error: string;
+}
+
+pub class Int32Result {
+    Ok: bool;
+    Value: int32;
+    Error: string;
+}
+
+pub class BoolResult {
+    Ok: bool;
+    Value: bool;
+    Error: string;
+}
+
+pub class LayerResult {
+    Ok: bool;
+    Values: Map<string, string>;
+    Error: string;
+}
+
+pub fn NewLayer() -> Map<string, string> {
+    return Map.New();
+}
+
+fn CopyInto(target: Map<string, string>, source: Map<string, string>) {
+    var keys = source.Keys();
+    var index: int32 = 0;
+    while (index < keys.Len()) {
+        var key = keys[index];
+        target.Set(key, source.Get(key));
+        index += 1;
+    }
+}
+
+pub fn Merge(defaults: Map<string, string>, file: Map<string, string>, environment: Map<string, string>, overrides: Map<string, string>) -> Map<string, string> {
+    var result = NewLayer();
+    CopyInto(result, defaults);
+    CopyInto(result, file);
+    CopyInto(result, environment);
+    CopyInto(result, overrides);
+    return result;
+}
+
+pub fn ReadString(layer: Map<string, string>, key: string) -> StringResult {
+    if (!layer.Has(key)) { return new StringResult { Ok: false, Value: "", Error: "missing" }; }
+    return new StringResult { Ok: true, Value: layer.Get(key), Error: "" };
+}
+
+fn InvalidInt32() -> Int32Result {
+    return new Int32Result { Ok: false, Value: 0, Error: "invalid_int32" };
+}
+
+pub fn ReadInt32(layer: Map<string, string>, key: string) -> Int32Result {
+    if (!layer.Has(key)) { return new Int32Result { Ok: false, Value: 0, Error: "missing" }; }
+    var value = layer.Get(key);
+    if (value.Len() == 0 || value.Len() > 11) { return InvalidInt32(); }
+    var index: int32 = 0;
+    var negative = value.StartsWith("-");
+    if (negative) { index = 1; }
+    if (index == value.Len()) { return InvalidInt32(); }
+    if (value.Substr(index, 1) == "0" && index + 1 < value.Len()) { return InvalidInt32(); }
+    var magnitude: int64 = 0;
+    var max: int64 = 2147483647;
+    if (negative) { max = 2147483648; }
+    while (index < value.Len()) {
+        var digit = "0123456789".IndexOf(value.Substr(index, 1));
+        if (digit < 0) { return InvalidInt32(); }
+        magnitude = magnitude * 10 + (digit as int64);
+        if (magnitude > max) { return InvalidInt32(); }
+        index += 1;
+    }
+    if (negative) { magnitude = -magnitude; }
+    return new Int32Result { Ok: true, Value: magnitude as int32, Error: "" };
+}
+
+pub fn ReadBool(layer: Map<string, string>, key: string) -> BoolResult {
+    if (!layer.Has(key)) { return new BoolResult { Ok: false, Value: false, Error: "missing" }; }
+    var value = layer.Get(key);
+    if (value == "true") { return new BoolResult { Ok: true, Value: true, Error: "" }; }
+    if (value == "false") { return new BoolResult { Ok: true, Value: false, Error: "" }; }
+    return new BoolResult { Ok: false, Value: false, Error: "invalid_bool" };
+}
+
+fn ValidKey(key: string) -> bool {
+    if (key.Len() == 0 || key.Len() > 128) { return false; }
+    var index: int32 = 0;
+    while (index < key.Len()) {
+        if ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".IndexOf(key.Substr(index, 1)) < 0) { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+fn RejectLayer(code: string) -> LayerResult {
+    return new LayerResult { Ok: false, Values: NewLayer(), Error: code };
+}
+
+// Consume an already parsed object from the standard JSON or YAML parsers.
+// No partial data is returned on failure; JSON path syntax is never interpreted as a key.
+pub fn FromJson(document: json) -> LayerResult {
+    if (Json.Type(document) != "object") { return RejectLayer("expected_object"); }
+    var keys = Json.Keys(document);
+    var result = NewLayer();
+    var index: int32 = 0;
+    while (index < keys.Len()) {
+        var key = keys[index];
+        if (!ValidKey(key)) { return RejectLayer("invalid_key"); }
+        var value = Json.Get(document, key);
+        var kind = Json.Type(value);
+        if (kind == "int") { result.Set(key, ToString(Json.AsI64(value))); }
+        else if (kind == "bool") {
+            if (Json.AsBool(value)) { result.Set(key, "true"); }
+            else { result.Set(key, "false"); }
+        } else if (kind == "string") { result.Set(key, Json.AsString(value)); }
+        else { return RejectLayer("unsupported_value_type"); }
+        index += 1;
+    }
+    return new LayerResult { Ok: true, Values: result, Error: "" };
+}
+
+// Select allowlisted keys from an injected environment snapshot. No host
+// environment enumeration or secret discovery occurs inside this module.
+pub fn SelectEnvironment(snapshot: Map<string, string>, prefix: string, keys: [string]) -> LayerResult {
+    var values = NewLayer();
+    var index: int32 = 0;
+    while (index < keys.Len()) {
+        var key = keys[index];
+        if (!ValidKey(key)) { return RejectLayer("invalid_key"); }
+        var name = prefix + key;
+        if (snapshot.Has(name)) { values.Set(key, snapshot.Get(name)); }
+        index += 1;
+    }
+    return new LayerResult { Ok: true, Values: values, Error: "" };
+}

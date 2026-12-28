@@ -1,0 +1,80 @@
+import "../src/Lib.wang" as Config;
+
+@Test
+fn LayerPrecedence() {
+    var defaults = Config.NewLayer();
+    var file = Config.NewLayer();
+    var environment = Config.NewLayer();
+    var overrides = Config.NewLayer();
+    defaults.Set("Port", "8080");
+    file.Set("Port", "8081");
+    environment.Set("Port", "8082");
+    overrides.Set("Port", "8083");
+    defaults.Set("Enabled", "true");
+    var value = Config.Merge(defaults, file, environment, overrides);
+    AssertEq(Config.ReadInt32(value, "Port").Value, 8083);
+    Assert(Config.ReadBool(value, "Enabled").Value);
+    AssertEq(defaults.Get("Port"), "8080");
+}
+
+@Test
+fn ValidationAndRedaction() {
+    var layer = Config.NewLayer();
+    layer.Set("Secret", "secret-marker");
+    layer.Set("Min", "-2147483648");
+    layer.Set("Max", "2147483647");
+    layer.Set("Overflow", "2147483648");
+    layer.Set("Empty", "");
+    AssertEq(Config.ReadInt32(layer, "Min").Value, -2147483648);
+    AssertEq(Config.ReadInt32(layer, "Max").Value, 2147483647);
+    Assert(!Config.ReadInt32(layer, "Overflow").Ok);
+    AssertEq(Config.ReadInt32(layer, "Secret").Error, "invalid_int32");
+    Assert(!Config.ReadBool(layer, "Secret").Ok);
+    AssertEq(Config.ReadString(layer, "Missing").Error, "missing");
+    Assert(Config.ReadString(layer, "Empty").Ok);
+}
+
+@Test
+fn ParsedFileLayer() {
+    var value = Config.FromJson(Json.Parse(r#"{"Port":8080,"Enabled":true,"Name":"Game"}"#));
+    Assert(value.Ok);
+    AssertEq(Config.ReadInt32(value.Values, "Port").Value, 8080);
+    Assert(Config.ReadBool(value.Values, "Enabled").Value);
+    AssertEq(Config.ReadString(value.Values, "Name").Value, "Game");
+    Assert(!Config.FromJson(Json.Parse(r#"{"Nested":{"x":42}}"#)).Ok);
+    Assert(!Config.FromJson(Json.Parse(r#"{"a.b":"secret-marker"}"#)).Ok);
+}
+
+@Test
+fn AllowlistedEnvironment() {
+    var snapshot = Config.NewLayer();
+    snapshot.Set("APP_Port", "9090");
+    snapshot.Set("APP_Name", "");
+    snapshot.Set("APP_Other", "secret-marker");
+    var selected = Config.SelectEnvironment(snapshot, "APP_", ["Port", "Name", "Missing"]);
+    Assert(selected.Ok);
+    AssertEq(Config.ReadInt32(selected.Values, "Port").Value, 9090);
+    Assert(Config.ReadString(selected.Values, "Name").Ok);
+    Assert(!selected.Values.Has("Other"));
+    Assert(!selected.Values.Has("Missing"));
+    Assert(!Config.SelectEnvironment(snapshot, "APP_", ["X.Y"]).Ok);
+}
+
+@Test
+fn StrictNumberAndBoolRejection() {
+    var layer = Config.NewLayer();
+    var values = ["", "-", " 1", "1 ", "+1", "01", "1.0", "-2147483649", "99999999999", "1x"];
+    var index: int32 = 0;
+    while (index < values.Len()) {
+        layer.Set("Number", values[index]);
+        Assert(!Config.ReadInt32(layer, "Number").Ok);
+        index += 1;
+    }
+    layer.Set("Bool", "false");
+    Assert(Config.ReadBool(layer, "Bool").Ok);
+    Assert(!Config.ReadBool(layer, "Bool").Value);
+    layer.Set("Bool", "TRUE");
+    Assert(!Config.ReadBool(layer, "Bool").Ok);
+    Assert(!Config.FromJson(Json.Parse("[]")).Ok);
+    Assert(!Config.FromJson(Json.Parse(r#"{"Name":"secret-marker","Bad":null}"#)).Values.Has("Name"));
+}
