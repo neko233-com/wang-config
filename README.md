@@ -49,3 +49,31 @@ wang test tests/Config.test.wang --strict --native -j 1
 ```
 
 Validated Wang 1.0.9 (macOS arm64): 5 VM + 5 native tests; no other platform verification. Source uses `var` with no `let`/`val` until the new `const` grammar becomes available in a stable compiler. `const` was rejected by the installed Wang 1.0.9 parser. None of the tests access the actual environment. No generated HTML claims.
+
+## Strict raw JSON and environment policy (2026-12-29)
+
+For textual JSON configuration use `FromJsonText(text, maxBytes)` rather
+than parsing a DOM first. Uses the canonical Wang `jsonwire` scanner/string
+and exact Int64 readers (source at [7f0ebf0f](https://github.com/neko233-com/wang-mig/commit/7f0ebf0f47f3bcc8d7d2d54a484dd839d118fde7)),
+without DOM numeric coercion or duplicate-key erasure. It bounds input to the
+caller-selected 1–1,048,576 bytes, 256 flat fields, 128-byte valid ASCII keys
+and 65,536-byte decoded strings. Duplicate decoded keys (including escaped
+aliases), nested data, null, floats, out-of-range integers, malformed JSON
+and invalid keys reject atomically with empty result map. Legacy
+`FromJson(document)` remains available for already-validated DOM input.
+
+`SelectEnvironment` validates the supplied prefix (empty or ASCII letters,
+digits/underscore, ≤64), rejects duplicate allowlisted keys even when absent,
+limits the declared names to 256, and bounds selected value bytes to 65,536
+per field and 1 MiB total. It never enumerates or accesses real environment
+variables, only reads the supplied snapshot by exact name. Errors are fixed
+codes, no keys or values from malformed input are copied into diagnostics.
+
+Current Mac arm64 compiler: strict VM/native 8/8 each, then the two affected
+raw JSON cases rerun after a bounded field-count allocation improvement.
+Tests use only synthetic values; exact signed Int64 limits, decoded duplicate
+keys, nested/overflow rejection, empty-vs-missing and invalid environment
+policy verified. No OS environment, credentials, deployment or other-platform
+claim.
+
+中文：新增原始 JSON 有界解析，不通过 DOM 丢失重复键或整数精度；拒绝嵌套、重复、越界、非法键并原子返回空映射。环境白名单重复、非法前缀和过大值均拒绝；不读取真实环境。

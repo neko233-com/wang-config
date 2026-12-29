@@ -78,3 +78,51 @@ fn StrictNumberAndBoolRejection() {
     Assert(!Config.FromJson(Json.Parse("[]")).Ok);
     Assert(!Config.FromJson(Json.Parse(r#"{"Name":"secret-marker","Bad":null}"#)).Values.Has("Name"));
 }
+
+@Test
+fn RawJsonPreservesExactIntegersWithoutDomCoercion() {
+    var raw=r#"{"Min":-9223372036854775808,"Max":9223372036854775807,"Enabled":true,"Name":"茶","Empty":"","Escaped":"\u738b"}"#;
+    var layer=Config.FromJsonText(raw,1024);
+    Assert(layer.Ok);
+    AssertEq(layer.Values.Get("Min"),"-9223372036854775808");
+    AssertEq(layer.Values.Get("Max"),"9223372036854775807");
+    AssertEq(layer.Values.Get("Enabled"),"true");
+    AssertEq(layer.Values.Get("Name"),"茶");
+    AssertEq(layer.Values.Get("Escaped"),"王");
+    AssertEq(layer.Values.Get("Empty"),"");
+    Assert(!Config.ReadString(layer.Values,"Missing").Ok);
+    Assert(Config.FromJsonText(r#" { } "#,16).Ok);
+}
+
+@Test
+fn RawJsonRejectsDecodedDuplicatesAndOverflowAtomically() {
+    for raw in [
+        r#"{"Name":"synthetic-private-marker","Name":"other"}"#,
+        r#"{"Name":"synthetic-private-marker","\u004eame":"other"}"#,
+        r#"{"Name":"synthetic-private-marker","TooBig":9223372036854775808}"#,
+        r#"{"Name":"synthetic-private-marker","Fraction":1.0}"#,
+        r#"{"Name":"synthetic-private-marker","Null":null}"#,
+        r#"{"Name":"synthetic-private-marker","Nested":[1]}"#,
+        r#"{"Name":"synthetic-private-marker","a.b":true}"#,
+        r#"{"Name":"synthetic-private-marker",}"#
+    ] {
+        var layer=Config.FromJsonText(raw,1024);
+        Assert(!layer.Ok); AssertEq(layer.Values.Keys().Len(),0);
+        Assert(!layer.Error.Contains("synthetic-private-marker"));
+    }
+    AssertEq(Config.FromJsonText(r#"{"Name":"x","\u004eame":"y"}"#,64).Error,"duplicate_key");
+    AssertEq(Config.FromJsonText(r#"{"Int":9223372036854775808}"#,64).Error,"invalid_int64");
+    AssertEq(Config.FromJsonText(r#"{"Name":"x"}"#,4).Error,"input_limit");
+}
+@Test
+fn EnvironmentSelectionRejectsAmbiguousPolicyWithoutValues() {
+    var snapshot=Config.NewLayer();
+    snapshot.Set("APP_Name","synthetic-private-marker");
+    var duplicate=Config.SelectEnvironment(snapshot,"APP_",["Name","Name"]);
+    Assert(!duplicate.Ok); AssertEq(duplicate.Error,"duplicate_key");
+    AssertEq(duplicate.Values.Keys().Len(),0);
+    Assert(!duplicate.Error.Contains("synthetic-private-marker"));
+    AssertEq(Config.SelectEnvironment(snapshot,"APP_",["Absent","Absent"]).Error,"duplicate_key");
+    AssertEq(Config.SelectEnvironment(snapshot,"APP.",["Name"]).Error,"invalid_prefix");
+    AssertEq(Config.SelectEnvironment(snapshot,"APP_",["Name","invalid.key"]).Values.Keys().Len(),0);
+}
