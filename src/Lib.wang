@@ -24,6 +24,7 @@ pub class LayerResult {
     Error: string;
 }
 
+// @api Create an empty flat string map. | 创建空的平面字符串映射。
 pub fn NewLayer() -> Map<string, string> {
     return Map.New();
 }
@@ -38,6 +39,7 @@ fn CopyInto(target: Map<string, string>, source: Map<string, string>) {
     }
 }
 
+// @api Merge detached string maps with later layers winning. | 合并为独立字符串映射，后层覆盖前层。
 pub fn Merge(defaults: Map<string, string>, file: Map<string, string>, environment: Map<string, string>, overrides: Map<string, string>) -> Map<string, string> {
     var result = NewLayer();
     CopyInto(result, defaults);
@@ -47,6 +49,7 @@ pub fn Merge(defaults: Map<string, string>, file: Map<string, string>, environme
     return result;
 }
 
+// @api Read exact string data, distinguishing missing and empty. | 读取原始字符串，区分缺失和空值。
 pub fn ReadString(layer: Map<string, string>, key: string) -> StringResult {
     if (!layer.Has(key)) { return new StringResult { Ok: false, Value: "", Error: "missing" }; }
     return new StringResult { Ok: true, Value: layer.Get(key), Error: "" };
@@ -56,6 +59,7 @@ fn InvalidInt32() -> Int32Result {
     return new Int32Result { Ok: false, Value: 0, Error: "invalid_int32" };
 }
 
+// @api Read a checked decimal signed Int32. | 读取经过边界校验的十进制 Int32。
 pub fn ReadInt32(layer: Map<string, string>, key: string) -> Int32Result {
     if (!layer.Has(key)) { return new Int32Result { Ok: false, Value: 0, Error: "missing" }; }
     var value = layer.Get(key);
@@ -79,6 +83,7 @@ pub fn ReadInt32(layer: Map<string, string>, key: string) -> Int32Result {
     return new Int32Result { Ok: true, Value: magnitude as int32, Error: "" };
 }
 
+// @api Read only exact true and false. | 仅读取精确 true 或 false。
 pub fn ReadBool(layer: Map<string, string>, key: string) -> BoolResult {
     if (!layer.Has(key)) { return new BoolResult { Ok: false, Value: false, Error: "missing" }; }
     var value = layer.Get(key);
@@ -103,6 +108,7 @@ fn RejectLayer(code: string) -> LayerResult {
 
 // Consume an already parsed object from the standard JSON or YAML parsers.
 // No partial data is returned on failure; JSON path syntax is never interpreted as a key.
+// @api Convert an already validated parsed flat object. | 转换已经校验的平面对象。
 pub fn FromJson(document: json) -> LayerResult {
     if (Json.Type(document) != "object") { return RejectLayer("expected_object"); }
     var keys = Json.Keys(document);
@@ -126,6 +132,7 @@ pub fn FromJson(document: json) -> LayerResult {
 
 // Parse the actual JSON wire before a lossy DOM can erase duplicate keys or
 // coerce integer magnitudes. Accept exactly one bounded flat scalar object.
+// @api Parse bounded raw flat JSON preserving exact Int64 and rejecting decoded duplicate keys. | 解析有界原始平面 JSON，保留精确 Int64 并拒绝解码后重复键。
 pub fn FromJsonText(text: string, maxBytes: int32) -> LayerResult {
     if (maxBytes<1 || maxBytes>1048576) { return RejectLayer("invalid_limit"); }
     var data=text.AsBytes();
@@ -173,6 +180,7 @@ pub fn FromJsonText(text: string, maxBytes: int32) -> LayerResult {
 
 // Select allowlisted keys from an injected environment snapshot. No host
 // environment enumeration or secret discovery occurs inside this module.
+// @api Read only bounded unique allowlisted names from a supplied snapshot. | 仅从传入快照读取有界且唯一的白名单键。
 pub fn SelectEnvironment(snapshot: Map<string, string>, prefix: string, keys: [string]) -> LayerResult {
     if (prefix.Len()>64 || (prefix!="" && !ValidKey(prefix))) { return RejectLayer("invalid_prefix"); }
     if (keys.Len()>256) { return RejectLayer("key_limit"); }
@@ -196,4 +204,140 @@ pub fn SelectEnvironment(snapshot: Map<string, string>, prefix: string, keys: [s
         index += 1;
     }
     return new LayerResult { Ok: true, Values: values, Error: "" };
+}
+
+// Declarative flat config schema. Sensitivity is explicit caller policy;
+// diagnostics never infer or expose hidden fields or raw invalid values.
+pub class FieldRule {
+    Key: string;
+    Kind: string;
+    Required: bool;
+    Sensitive: bool;
+    Minimum: int32;
+    Maximum: int32;
+}
+pub class SchemaResult {
+    Ok: bool;
+    Error: string;
+    Field: string;
+    Layer: string;
+    Values: Map<string,string>;
+    RedactedValues: Map<string,string>;
+}
+// @api Declare a UTF-8 byte-length string rule with explicit sensitivity. | 声明 UTF-8 字节长度字符串规则和显式敏感性。
+pub fn StringRule(key:string, required:bool, sensitive:bool, minBytes:int32, maxBytes:int32) -> FieldRule {
+    return new FieldRule { Key:key, Kind:"string", Required:required, Sensitive:sensitive, Minimum:minBytes, Maximum:maxBytes };
+}
+// @api Declare an inclusive signed Int32 range rule. | 声明包含端点的有符号 Int32 范围规则。
+pub fn Int32Rule(key:string, required:bool, sensitive:bool, minimum:int32, maximum:int32) -> FieldRule {
+    return new FieldRule { Key:key, Kind:"int32", Required:required, Sensitive:sensitive, Minimum:minimum, Maximum:maximum };
+}
+// @api Declare exact boolean values and explicit sensitivity. | 声明精确布尔值规则和显式敏感性。
+pub fn BoolRule(key:string, required:bool, sensitive:bool) -> FieldRule {
+    return new FieldRule { Key:key, Kind:"bool", Required:required, Sensitive:sensitive, Minimum:0, Maximum:0 };
+}
+fn SchemaFailure(code:string, field:string, layer:string) -> SchemaResult {
+    return new SchemaResult { Ok:false, Error:code, Field:field, Layer:layer, Values:NewLayer(), RedactedValues:NewLayer() };
+}
+fn EmptySchemaSuccess() -> SchemaResult {
+    return new SchemaResult { Ok:true, Error:"", Field:"", Layer:"", Values:NewLayer(), RedactedValues:NewLayer() };
+}
+class RulePolicy {
+    Ok: bool;
+    Index: Map<string,FieldRule>;
+}
+fn MakePolicy(rules:List<FieldRule>) -> RulePolicy {
+    var index:Map<string,FieldRule> = Map.New();
+    var policy=new RulePolicy { Ok:false, Index:index };
+    if (rules.Len()>256) { return policy; }
+    for i in 0..rules.Len() {
+        var rule=rules.Get(i);
+        if (!ValidKey(rule.Key) || index.Has(rule.Key) || rule.Minimum>rule.Maximum) { return policy; }
+        if (rule.Kind=="string") {
+            if (rule.Minimum<0 || rule.Maximum>65536) { return policy; }
+        } else if (rule.Kind=="bool") {
+            if (rule.Minimum!=0 || rule.Maximum!=0) { return policy; }
+        } else if (rule.Kind!="int32") { return policy; }
+        index.Set(rule.Key,rule);
+    }
+    policy.Ok=true;
+    return policy;
+}
+fn CheckLayer(layer:Map<string,string>, rules:List<FieldRule>, policy:RulePolicy, require:bool, label:string) -> SchemaResult {
+    if (layer.Len()>256) { return SchemaFailure("key_limit","",label); }
+    var keys=layer.Keys();
+    var total:int64=0;
+    for i in 0..keys.Len() {
+        var key=keys[i];
+        if (!policy.Index.Has(key)) { return SchemaFailure("unknown_key","",label); }
+        var size=layer.Get(key).AsBytes().Len();
+        total+=size;
+        if (size>65536 || total>1048576) { return SchemaFailure("value_limit","",label); }
+    }
+    // Rule order determines the first typed/required diagnostic; only trusted
+    // declared key names can appear in diagnostics, not unknown input keys.
+    for i in 0..rules.Len() {
+        var rule=rules.Get(i);
+        if (!layer.Has(rule.Key)) {
+            if (require && rule.Required) { return SchemaFailure("missing",rule.Key,label); }
+            continue;
+        }
+        if (rule.Kind=="string") {
+            var value=layer.Get(rule.Key);
+            var size=value.AsBytes().Len();
+            if (size<rule.Minimum || size>rule.Maximum || value.Contains("\u{0000}")) {
+                return SchemaFailure("invalid_string",rule.Key,label);
+            }
+        } else if (rule.Kind=="int32") {
+            var parsed=ReadInt32(layer,rule.Key);
+            if (!parsed.Ok) { return SchemaFailure("invalid_int32",rule.Key,label); }
+            if (parsed.Value<rule.Minimum || parsed.Value>rule.Maximum) { return SchemaFailure("out_of_range",rule.Key,label); }
+        } else if (!ReadBool(layer,rule.Key).Ok) {
+            return SchemaFailure("invalid_bool",rule.Key,label);
+        }
+    }
+    return EmptySchemaSuccess();
+}
+fn BuildValidated(layer:Map<string,string>, rules:List<FieldRule>) -> SchemaResult {
+    var result=EmptySchemaSuccess();
+    for i in 0..rules.Len() {
+        var rule=rules.Get(i);
+        if (layer.Has(rule.Key)) {
+            var value=layer.Get(rule.Key);
+            result.Values.Set(rule.Key,value);
+            if (rule.Sensitive) { result.RedactedValues.Set(rule.Key,"<redacted>"); }
+            else { result.RedactedValues.Set(rule.Key,value); }
+        }
+    }
+    return result;
+}
+// Reject all unknown keys. On failure, neither raw nor redacted maps contain
+// partial values. Caller must use RedactedValues rather than the whole result
+// for diagnostics, and explicitly declare every sensitive field.
+// @api Reject unknown or invalid inputs atomically and create a detached redacted diagnostic map. | 原子拒绝未知或非法输入，并生成独立的脱敏诊断映射。
+pub fn ValidateSchema(layer:Map<string,string>, rules:List<FieldRule>) -> SchemaResult {
+    var policy=MakePolicy(rules);
+    if (!policy.Ok) { return SchemaFailure("invalid_schema","","schema"); }
+    var checked=CheckLayer(layer,rules,policy,true,"input");
+    if (!checked.Ok) { return checked; }
+    return BuildValidated(layer,rules);
+}
+// Validate every supplied layer before merging, then check final required
+// fields and aggregate limits. Invalid earlier data is not hidden by overrides.
+// @api Validate every layer before merging, then require final required keys. | 合并前逐层校验，最终检查必需键。
+pub fn MergeValidated(defaults:Map<string,string>, file:Map<string,string>, environment:Map<string,string>, overrides:Map<string,string>, rules:List<FieldRule>) -> SchemaResult {
+    var policy=MakePolicy(rules);
+    if (!policy.Ok) { return SchemaFailure("invalid_schema","","schema"); }
+    var checked=CheckLayer(defaults,rules,policy,false,"defaults");
+    if (!checked.Ok) { return checked; }
+    checked=CheckLayer(file,rules,policy,false,"file");
+    if (!checked.Ok) { return checked; }
+    checked=CheckLayer(environment,rules,policy,false,"environment");
+    if (!checked.Ok) { return checked; }
+    checked=CheckLayer(overrides,rules,policy,false,"overrides");
+    if (!checked.Ok) { return checked; }
+    var combined=Merge(defaults,file,environment,overrides);
+    checked=CheckLayer(combined,rules,policy,true,"merged");
+    if (!checked.Ok) { return checked; }
+    return BuildValidated(combined,rules);
 }

@@ -1,0 +1,74 @@
+import "../src/Lib.wang" as Config;
+
+fn Rules() -> List<Config.FieldRule> {
+    var rules:List<Config.FieldRule> = List.New();
+    rules.Push(Config.Int32Rule("Port",true,false,1,65535));
+    rules.Push(Config.BoolRule("Enabled",true,false));
+    rules.Push(Config.StringRule("Credential",true,true,1,128));
+    rules.Push(Config.Int32Rule("SensitiveNumber",false,true,0,100));
+    rules.Push(Config.StringRule("Name",false,false,0,16));
+    return rules;
+}
+@Test
+fn SchemaMergeDetachedAndRedacted() {
+    var defaults=Config.NewLayer(); defaults.Set("Port","8080"); defaults.Set("Enabled","true");
+    var file=Config.FromJsonText(r#"{"Name":"王"}"#,128); Assert(file.Ok);
+    var environment=Config.NewLayer(); environment.Set("Credential","synthetic-secret");
+    var overrides=Config.NewLayer(); overrides.Set("Port","9000"); overrides.Set("SensitiveNumber","42");
+    var result=Config.MergeValidated(defaults,file.Values,environment,overrides,Rules());
+    Assert(result.Ok);
+    AssertEq(result.Values.Get("Port"),"9000");
+    AssertEq(result.Values.Get("Credential"),"synthetic-secret");
+    AssertEq(result.RedactedValues.Get("Credential"),"<redacted>");
+    AssertEq(result.RedactedValues.Get("SensitiveNumber"),"<redacted>");
+    AssertEq(result.RedactedValues.Get("Name"),"王");
+    AssertEq(defaults.Get("Port"),"8080");
+    environment.Set("Credential","changed"); overrides.Set("Port","1");
+    AssertEq(result.Values.Get("Credential"),"synthetic-secret");
+    AssertEq(result.Values.Get("Port"),"9000");
+    AssertEq(result.RedactedValues.Get("Credential"),"<redacted>");
+    result.Values.Set("Port","2"); AssertEq(result.RedactedValues.Get("Port"),"9000");
+}
+@Test
+fn SchemaInvalidLowerLayerCannotBeHidden() {
+    var defaults=Config.NewLayer(); defaults.Set("Port","not-a-number");
+    var overrides=Config.NewLayer(); overrides.Set("Port","8080"); overrides.Set("Enabled","true"); overrides.Set("Credential","synthetic-secret");
+    var result=Config.MergeValidated(defaults,Config.NewLayer(),Config.NewLayer(),overrides,Rules());
+    Assert(!result.Ok); AssertEq(result.Error,"invalid_int32");
+    AssertEq(result.Field,"Port"); AssertEq(result.Layer,"defaults");
+    AssertEq(result.Values.Keys().Len(),0); AssertEq(result.RedactedValues.Keys().Len(),0);
+    defaults.Set("Port","0");
+    AssertEq(Config.MergeValidated(defaults,Config.NewLayer(),Config.NewLayer(),overrides,Rules()).Error,"out_of_range");
+}
+@Test
+fn SchemaUnknownInputAndSecretFailuresDoNotLeak() {
+    var values=Config.NewLayer(); values.Set("Port","1"); values.Set("Enabled","true"); values.Set("Credential","synthetic-secret");
+    values.Set("synthetic-private-key","synthetic-private-value");
+    var unknown=Config.ValidateSchema(values,Rules());
+    Assert(!unknown.Ok); AssertEq(unknown.Error,"unknown_key"); AssertEq(unknown.Field,"");
+    AssertEq(unknown.Values.Keys().Len(),0); AssertEq(unknown.RedactedValues.Keys().Len(),0);
+    values.Remove("synthetic-private-key");
+    values.Set("SensitiveNumber","synthetic-private-value");
+    var invalid=Config.ValidateSchema(values,Rules());
+    Assert(!invalid.Ok); AssertEq(invalid.Error,"invalid_int32"); AssertEq(invalid.Field,"SensitiveNumber");
+    Assert(!invalid.Error.Contains("synthetic-private-value"));
+    AssertEq(invalid.Values.Keys().Len(),0);
+    values.Remove("SensitiveNumber"); values.Remove("Credential");
+    var missing=Config.ValidateSchema(values,Rules());
+    Assert(!missing.Ok); AssertEq(missing.Error,"missing"); AssertEq(missing.Field,"Credential");
+}
+@Test
+fn SchemaRejectsDuplicateRulesAndChecksUtf8Bytes() {
+    var rules:List<Config.FieldRule> = List.New();
+    rules.Push(Config.StringRule("Name",true,false,0,2));
+    var input=Config.NewLayer(); input.Set("Name","茶");
+    AssertEq(Config.ValidateSchema(input,rules).Error,"invalid_string");
+    input.Set("Name",""); Assert(Config.ValidateSchema(input,rules).Ok);
+    input.Set("Name","a\u{0000}"); AssertEq(Config.ValidateSchema(input,rules).Error,"invalid_string");
+    rules.Push(Config.BoolRule("Name",true,false));
+    AssertEq(Config.ValidateSchema(input,rules).Error,"invalid_schema");
+    rules.Clear(); rules.Push(Config.Int32Rule("Port",true,false,100,1));
+    AssertEq(Config.ValidateSchema(input,rules).Error,"invalid_schema");
+    rules.Clear(); rules.Push(Config.StringRule("invalid.key",false,false,0,3));
+    AssertEq(Config.ValidateSchema(input,rules).Error,"invalid_schema");
+}

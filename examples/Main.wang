@@ -3,14 +3,18 @@ import "../src/Lib.wang" as Config;
 fn main() {
     var defaults = Config.NewLayer();
     defaults.Set("Port", "8080");
-    var parsed = Config.FromJson(Json.Parse(r#"{"Port":8081,"Enabled":true}"#));
+    var parsed = Config.FromJsonText(r#"{"Port":8081,"Enabled":true}"#,1024);
     Assert(parsed.Ok);
     var snapshot = Config.NewLayer();
     snapshot.Set("APP_Port", "9000");
     var selected = Config.SelectEnvironment(snapshot, "APP_", ["Port"]);
     Assert(selected.Ok);
-    var settings = Config.Merge(defaults, parsed.Values, selected.Values, Config.NewLayer());
-    var port = Config.ReadInt32(settings, "Port");
+    var rules: List<Config.FieldRule> = List.New();
+    rules.Push(Config.Int32Rule("Port",true,false,1,65535));
+    rules.Push(Config.BoolRule("Enabled",true,false));
+    var settings = Config.MergeValidated(defaults, parsed.Values, selected.Values, Config.NewLayer(),rules);
+    Assert(settings.Ok);
+    var port = Config.ReadInt32(settings.Values, "Port");
     Assert(port.Ok);
     AssertEq(port.Value, 9000);
 }

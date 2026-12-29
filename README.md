@@ -77,3 +77,38 @@ policy verified. No OS environment, credentials, deployment or other-platform
 claim.
 
 中文：新增原始 JSON 有界解析，不通过 DOM 丢失重复键或整数精度；拒绝嵌套、重复、越界、非法键并原子返回空映射。环境白名单重复、非法前缀和过大值均拒绝；不读取真实环境。
+
+## Strict flat schema and redacted diagnostics (2026-12-29)
+
+Declare up to 256 unique fields via `StringRule(key, required, sensitive,
+minBytes, maxBytes)`, `Int32Rule(key, required, sensitive, min, max)` and
+`BoolRule(key, required, sensitive)`. All string lengths count UTF-8 bytes;
+strings containing NUL are rejected, ints are checked inclusively and bool
+accepts only exact true/false. Unknown keys are rejected, including keys in
+lower-priority layers. Schema keys must be valid and unique.
+
+`ValidateSchema(layer, rules)` checks one complete flat layer.
+`MergeValidated(defaults, file, environment, overrides, rules)` validates
+every supplied layer first (without requiring absent fields), then merges with
+last-layer precedence and validates required fields/aggregate limits on the
+final configuration. An invalid lower-priority value cannot be concealed by
+a higher-priority override. Inputs and successful result maps are independent.
+
+Each result contains `Ok`, a fixed `Error`, `Field` (trusted declared rule
+name only, never an unknown raw input key), and fixed `Layer`. Failed results
+return empty raw and redacted maps. On success, `Values` contains the actual
+configuration, while `RedactedValues` contains a fixed `<redacted>` marker for
+explicitly sensitive fields. Only use the redacted map for diagnostics, never
+log the entire result. A field incorrectly declared non-sensitive is not
+automatically recognized as secret; callers must deliberately declare it.
+No host environment reads or secret discovery.
+
+Current Mac arm64 compiler: focused schema tests 4/4 strict VM/native each
+plus preceding raw-input suite 8/8 per lane, separate stages. Synthetic example
+goes through raw JSON, explicit snapshot and typed merge, and all schema tests
+verify no leaked invalid inputs, detached redacted maps, byte bounds and
+invalid override behavior. [Generated bilingual API HTML](docs/API.html)
+documents all 13 exported functions. Regenerate with
+`wang run tools/GenerateApi.wang`.
+
+中文：新增严格平面 schema，逐层校验再合并，必需项、未知键、整数范围、布尔和 UTF-8 字节长度检查。失败不返回部分数据；诊断字段仅来自可信规则定义。敏感性需显式标记，仅使用 RedactedValues 记录诊断，不打印整个结果。
