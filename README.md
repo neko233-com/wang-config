@@ -112,3 +112,7 @@ documents all 13 exported functions. Regenerate with
 `wang run tools/GenerateApi.wang`.
 
 中文：新增严格平面 schema，逐层校验再合并，必需项、未知键、整数范围、布尔和 UTF-8 字节长度检查。失败不返回部分数据；诊断字段仅来自可信规则定义。敏感性需显式标记，仅使用 RedactedValues 记录诊断，不打印整个结果。
+
+Strict ownership follow-up: merge writes only to a new owned map; schema policy stores key names rather than borrowed rule objects. Strict package and both fixture consumer checks pass, 12 VM/native tests each.
+
+严格所有权修正：合并仅修改新所有者映射，schema 策略仅存键名而不保留借用规则对象。严格包和两个调用者检查通过，VM/Native 各 12 项。

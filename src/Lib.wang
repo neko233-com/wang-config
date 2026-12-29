@@ -29,24 +29,27 @@ pub fn NewLayer() -> Map<string, string> {
     return Map.New();
 }
 
-fn CopyInto(target: Map<string, string>, source: Map<string, string>) {
-    var keys = source.Keys();
-    var index: int32 = 0;
-    while (index < keys.Len()) {
-        var key = keys[index];
-        target.Set(key, source.Get(key));
-        index += 1;
+class LayerOwner {
+    Values: Map<string,string>;
+    fn Overlay(source: Map<string, string>) {
+        var keys = source.Keys();
+        var index: int32 = 0;
+        while (index < keys.Len()) {
+            var key = keys[index];
+            self.Values.Set(key, source.Get(key));
+            index += 1;
+        }
     }
 }
 
 // @api Merge detached string maps with later layers winning. | 合并为独立字符串映射，后层覆盖前层。
 pub fn Merge(defaults: Map<string, string>, file: Map<string, string>, environment: Map<string, string>, overrides: Map<string, string>) -> Map<string, string> {
-    var result = NewLayer();
-    CopyInto(result, defaults);
-    CopyInto(result, file);
-    CopyInto(result, environment);
-    CopyInto(result, overrides);
-    return result;
+    var owner = new LayerOwner { Values: NewLayer() };
+    owner.Overlay(defaults);
+    owner.Overlay(file);
+    owner.Overlay(environment);
+    owner.Overlay(overrides);
+    return owner.Values;
 }
 
 // @api Read exact string data, distinguishing missing and empty. | 读取原始字符串，区分缺失和空值。
@@ -244,10 +247,10 @@ fn EmptySchemaSuccess() -> SchemaResult {
 }
 class RulePolicy {
     Ok: bool;
-    Index: Map<string,FieldRule>;
+    Index: Set<string>;
 }
 fn MakePolicy(rules:List<FieldRule>) -> RulePolicy {
-    var index:Map<string,FieldRule> = Map.New();
+    var index:Set<string> = Set.New();
     var policy=new RulePolicy { Ok:false, Index:index };
     if (rules.Len()>256) { return policy; }
     for i in 0..rules.Len() {
@@ -258,7 +261,7 @@ fn MakePolicy(rules:List<FieldRule>) -> RulePolicy {
         } else if (rule.Kind=="bool") {
             if (rule.Minimum!=0 || rule.Maximum!=0) { return policy; }
         } else if (rule.Kind!="int32") { return policy; }
-        index.Set(rule.Key,rule);
+        index.Add(rule.Key);
     }
     policy.Ok=true;
     return policy;
