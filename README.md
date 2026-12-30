@@ -53,7 +53,7 @@ Validated Wang 1.0.9 (macOS arm64): 5 VM + 5 native tests; no other platform ver
 ## Strict raw JSON and environment policy (2026-12-29)
 
 For textual JSON configuration use `FromJsonText(text, maxBytes)` rather
-than parsing a DOM first. Uses the canonical Wang `jsonwire` scanner/string
+than parsing a DOM first. Uses the canonical Wang `JsonWire` scanner/string
 and exact Int64 readers (source at [7f0ebf0f](https://github.com/neko233-com/wang-mig/commit/7f0ebf0f47f3bcc8d7d2d54a484dd839d118fde7)),
 without DOM numeric coercion or duplicate-key erasure. It bounds input to the
 caller-selected 1–1,048,576 bytes, 256 flat fields, 128-byte valid ASCII keys
@@ -116,3 +116,8 @@ documents all 13 exported functions. Regenerate with
 Strict ownership follow-up: merge writes only to a new owned map; schema policy stores key names rather than borrowed rule objects. Strict package and both fixture consumer checks pass, 12 VM/native tests each.
 
 严格所有权修正：合并仅修改新所有者映射，schema 策略仅存键名而不保留借用规则对象。严格包和两个调用者检查通过，VM/Native 各 12 项。
+
+## Canonical import migration
+
+Code-visible imports now use PascalCase; Git distribution name and identity are unchanged.
+The exact current Mac primary development compiler (SHA-256 b7c9c8a64b3e59d69c2d40139d49d520bb4056db38e4ac94c7d5b29cd414964b) verified ownership checking and 12/12 strict VM tests under CWANG=0. This is the focused migration receipt, not a final release/compiler or new Windows/Linux/native acceptance claim.

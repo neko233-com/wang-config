@@ -1,5 +1,5 @@
 // Flat, typed configuration layers. Values never enter validation diagnostics.
-import jsonwire;
+import JsonWire;
 pub class StringResult {
     Ok: bool;
     Value: string;
@@ -140,7 +140,7 @@ pub fn FromJsonText(text: string, maxBytes: int32) -> LayerResult {
     if (maxBytes<1 || maxBytes>1048576) { return RejectLayer("invalid_limit"); }
     var data=text.AsBytes();
     if (data.Len()>maxBytes) { return RejectLayer("input_limit"); }
-    var scan=jsonwire.scan_window(data,0,data.Len(),maxBytes,1,1026);
+    var scan=JsonWire.scan_window(data,0,data.Len(),maxBytes,1,1026);
     if (!scan.ok) { return RejectLayer("invalid_json"); }
     if (scan.tokens.Len()<2 || scan.tokens.Get(0).kind!="object_start" ||
         scan.tokens.Get(scan.tokens.Len()-1).kind!="object_end") { return RejectLayer("expected_object"); }
@@ -153,18 +153,18 @@ pub fn FromJsonText(text: string, maxBytes: int32) -> LayerResult {
         var colon=scan.tokens.Get(index+1);
         var item=scan.tokens.Get(index+2);
         if (keyToken.kind!="key" || colon.kind!="colon") { return RejectLayer("invalid_json"); }
-        var keyDecoded=jsonwire.decode_string_window(scan.data,keyToken.start,keyToken.end-keyToken.start,maxBytes,128);
+        var keyDecoded=JsonWire.decode_string_window(scan.data,keyToken.start,keyToken.end-keyToken.start,maxBytes,128);
         if (!keyDecoded.ok) { return RejectLayer("invalid_key"); }
         var key=keyDecoded.data.AsString();
         if (!ValidKey(key)) { return RejectLayer("invalid_key"); }
         if (result.Has(key)) { return RejectLayer("duplicate_key"); }
         var value="";
         if (item.kind=="string") {
-            var decoded=jsonwire.decode_string_window(scan.data,item.start,item.end-item.start,maxBytes,65536);
+            var decoded=JsonWire.decode_string_window(scan.data,item.start,item.end-item.start,maxBytes,65536);
             if (!decoded.ok) { return RejectLayer("invalid_string_value"); }
             value=decoded.data.AsString();
         } else if (item.kind=="number") {
-            var parsed=jsonwire.read_i64_window(scan.data,item.start,item.end-item.start);
+            var parsed=JsonWire.read_i64_window(scan.data,item.start,item.end-item.start);
             if (!parsed.ok) { return RejectLayer("invalid_int64"); }
             value=ToString(parsed.value);
         } else if (item.kind=="true" || item.kind=="false") {
